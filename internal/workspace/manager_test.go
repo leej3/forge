@@ -8330,7 +8330,7 @@ func TestManagedIssueAnnexCloneStartsWithoutPayload(t *testing.T) {
 		require.NoError(t, err)
 	})
 	runWorkspaceTestGit(t, source, "commit", "-m", "Save measurement")
-	runWorkspaceTestGit(t, source, "push", remote, "HEAD:refs/heads/main")
+	runWorkspaceTestGit(t, source, "push", remote, "HEAD:refs/heads/main", "refs/heads/git-annex:refs/heads/git-annex")
 	runWorkspaceTestGit(t, remote, "update-server-info")
 	repoID := seedRepo(t, database, host, "acme", "widget")
 	require.NoError(t, database.UpdateRepoProviderObservation(ctx, repoID, db.RepoProviderMetadata{
@@ -8353,10 +8353,10 @@ func TestManagedIssueAnnexCloneStartsWithoutPayload(t *testing.T) {
 	require.Contains(t, link, "annex/objects/")
 	_, err = os.ReadFile(payload)
 	require.Error(t, err)
-	runWorkspaceTestGit(t, ws.WorktreePath, "config", "--local", "annex.private", "true")
+	require.Equal(t, "true", strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "config", "--local", "--bool", "--get", "annex.private"))))
+	require.NotEmpty(t, strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "config", "--local", "--get", "annex.uuid"))))
 	runWorkspaceTestGit(t, ws.WorktreePath, "config", "--local", "user.name", "Fixture")
 	runWorkspaceTestGit(t, ws.WorktreePath, "config", "--local", "user.email", "fixture@example.invalid")
-	runWorkspaceTestGit(t, ws.WorktreePath, "annex", "init", "--no-autoenable")
 	_, err = os.ReadFile(payload)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	runWorkspaceTestGit(t, ws.WorktreePath, "remote", "add", "content-source", source)
@@ -8369,4 +8369,32 @@ func TestManagedIssueAnnexCloneStartsWithoutPayload(t *testing.T) {
 	actual, err := os.ReadFile(payload)
 	require.NoError(t, err)
 	require.Equal(t, "measurement", string(actual))
+}
+
+func TestManagedChildRemovalHTTPHistoryAndSharedWorktree(t *testing.T) {
+	ctx := t.Context()
+	_, _, host := setupHTTPWorktreeBaseForWorkspaceGitTest(t, "feature/source")
+	root := t.TempDir()
+	runWorkspaceTestGit(t, root, "init", "-q", "--initial-branch=main", ".")
+	runWorkspaceTestGit(t, root, "submodule", "add", "http://"+host+"/acme/widget.git", "child")
+	gitDir := filepath.Join(root, ".git")
+	physicalRoot, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	plan := &childRemovalPlan{root: physicalRoot, registration: filepath.Join(physicalRoot, ".git")}
+	require.NoError(t, plan.inspect(ctx, physicalRoot, plan.registration))
+	require.Equal(t, 1, plan.installed)
+
+	child := filepath.Join(root, "child")
+	sibling := filepath.Join(t.TempDir(), "independent-worktree")
+	runWorkspaceTestGit(t, child, "worktree", "add", "--detach", sibling, "HEAD")
+	for _, force := range []bool{false, true} {
+		plan.force = force
+		require.ErrorContains(t, plan.inspect(ctx, physicalRoot, plan.registration), "another worktree")
+		require.FileExists(t, filepath.Join(sibling, "base.txt"))
+	}
+	runWorkspaceTestGit(t, child, "worktree", "remove", sibling)
+	runWorkspaceTestGit(t, root, "submodule", "deinit", "--force", "child")
+	plan.force = false
+	require.ErrorContains(t, plan.inspect(ctx, physicalRoot, plan.registration), "unverified local submodule metadata")
+	require.DirExists(t, filepath.Join(gitDir, "modules", "child"))
 }

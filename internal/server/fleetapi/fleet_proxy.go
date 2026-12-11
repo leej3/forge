@@ -267,6 +267,7 @@ func (s *Handler) registerFleetOperationRoutes(api huma.API) {
 			pathParams:  []string{"host_key", "id"},
 			queryParams: []*huma.Param{
 				{Name: "viewing", In: "query", Description: "Set to true when the workspace view is showing.", Schema: &huma.Schema{Type: "boolean"}},
+				{Name: "polling", In: "query", Description: "Set on repeated runtime polls after opening the workspace.", Schema: &huma.Schema{Type: "boolean"}},
 			},
 			targetPath: func(r *http.Request) string {
 				return "/api/v1/workspaces/" + escapePath(r.PathValue("id")) + "/runtime"

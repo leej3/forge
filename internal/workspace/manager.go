@@ -1540,13 +1540,19 @@ func (m *Manager) SetupWithOptions(
 		remote = gitSetupDir.remote
 	}
 	nextStage("finalize")
-	if managedClone {
-		err := m.withRepoLockForGitDir(ctx, commonDir, func(*worktree.Scope) error {
-			return enableManagedCloneWorktreeConfig(ctx, commonDir)
-		})
-		if err != nil {
-			return m.failSetup(ctx, ws.ID, workspaceSetupStageWorktree, err)
+	if err := m.withRepoLockForGitDir(ctx, commonDir, func(scope *worktree.Scope) error {
+		if managedClone {
+			if err := enableManagedCloneWorktreeConfig(ctx, commonDir); err != nil {
+				return err
+			}
 		}
+		// A warm spare may have been populated after kwt created its empty
+		// checkout. Materialize local content after the final branch is set.
+		return scope.WithIdentity(ctx, ws.WorktreePath, workspaceIdentity(ws), func(scope *worktree.Scope) error {
+			return scope.PrepareAnnexCheckout(ctx, ws.WorktreePath)
+		})
+	}); err != nil {
+		return m.failSetup(ctx, ws.ID, workspaceSetupStageWorktree, err)
 	}
 	if err := m.configureExecutionWorktree(ctx, ws.WorktreePath, remote, ws.ProjectID != ""); err != nil {
 		return m.failSetup(ctx, ws.ID, workspaceSetupStageWorktree, err)
@@ -3593,6 +3599,8 @@ func (m *Manager) Delete(
 	ctx context.Context, id string, force bool,
 	beforeDestructive func(context.Context) error,
 ) (dirty []string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
 	ws, err := m.db.GetWorkspace(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("get workspace: %w", err)
@@ -3614,10 +3622,10 @@ func (m *Manager) Delete(
 		if len(files) > 0 {
 			return files, nil
 		}
-		if checkErr == nil && !workspaceRequiresExistingDirectory(ws) {
-			if err := m.checkManagedRemoval(ctx, ws); err != nil {
-				return nil, err
-			}
+	}
+	if !ws.ExternalWorktree && !workspaceRequiresExistingDirectory(ws) && !m.rexCheckoutRolledBack(ctx, ws) {
+		if err := m.checkManagedRemoval(ctx, ws, force); err != nil {
+			return nil, err
 		}
 	}
 
@@ -3777,9 +3785,34 @@ func (m *Manager) markRetryStarted(
 	)
 }
 
+// PrepareWorkspaceOpen upgrades a ready, marked checkout on explicit use.
+// Runtime inventory polls never initialize worktrees or retrieve annex data.
+func (m *Manager) PrepareWorkspaceOpen(ctx context.Context, ws *Workspace) error {
+	if ws.Status != "ready" || ws.ExternalWorktree || workspaceRequiresExistingDirectory(ws) || ws.WorktreePath == "" {
+		return nil
+	}
+	common, err := worktreeCommonGitDir(ctx, ws.WorktreePath)
+	if err != nil {
+		return nil
+	} // The runtime also supports missing directories pending recovery.
+	state, err := m.observeWorkspaceRegistration(ctx, common, ws.WorktreePath)
+	if err != nil {
+		return err
+	}
+	if !state.Live || state.Symlink || state.Identity != ws.ID {
+		return nil
+	}
+	err = m.withRepoLockForGitDir(ctx, common, func(scope *worktree.Scope) error {
+		return scope.WithIdentity(ctx, ws.WorktreePath, workspaceIdentity(ws), func(scope *worktree.Scope) error {
+			return scope.PrepareAnnexCheckout(ctx, ws.WorktreePath)
+		})
+	})
+	return err
+}
+
 // checkManagedRemoval uses kwt's native removal preflight before stopping any
 // runtime. An unclaimed removal leaves the checkout and registration intact.
-func (m *Manager) checkManagedRemoval(ctx context.Context, ws *Workspace) error {
+func (m *Manager) checkManagedRemoval(ctx context.Context, ws *Workspace, force bool) error {
 	gitDir, owned, err := m.workspaceCleanupGitDir(ctx, ws)
 	if err != nil || !owned {
 		return err
@@ -3789,12 +3822,7 @@ func (m *Manager) checkManagedRemoval(ctx context.Context, ws *Workspace) error 
 		if err != nil || !state.Live || state.Symlink {
 			return err
 		}
-		_, err = scope.Remove(ctx, worktree.RemovalRequest{
-			Path: ws.WorktreePath, Authority: worktree.ExactRegisteredPath,
-			Claim: func(context.Context, func() error, func() (worktree.RemovalResult, error)) (bool, error) {
-				return false, nil
-			},
-		})
+		_, _, err = planWorkspaceRemoval(ctx, scope, ws, state, force)
 		return err
 	})
 }
@@ -3848,10 +3876,15 @@ func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 		return nil
 	}
 	if state.Live {
-		result, err := scope.Remove(ctx, worktree.RemovalRequest{
-			Path: ws.WorktreePath, Force: force, Authority: worktree.ExactRegisteredPath,
-			Branches: workspaceRemovalBranches(ws, ws.WorkspaceBranch),
-		})
+		req, plan, err := planWorkspaceRemoval(ctx, scope, ws, state, force)
+		if err != nil {
+			return err
+		}
+		req.Branches = workspaceRemovalBranches(ws, ws.WorkspaceBranch)
+		if err := plan.allowUnlink(); err != nil {
+			return err
+		}
+		result, err := scope.Remove(ctx, req)
 		if condition, ok := errors.AsType[*worktree.ConditionError](err); ok && condition.Reason == worktree.ReasonLocked {
 			unlock := shellquote.Join("git", "worktree", "unlock", ws.WorktreePath)
 			return fmt.Errorf("git has locked the worktree at %s; run `%s` and delete again: %w", ws.WorktreePath, unlock, err)

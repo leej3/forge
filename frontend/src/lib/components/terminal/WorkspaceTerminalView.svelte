@@ -2731,6 +2731,7 @@
   interface FetchRuntimeOptions {
     force?: boolean;
     viewing?: boolean;
+    polling?: boolean;
   }
 
   function fetchRuntimeProgram(
@@ -4129,7 +4130,7 @@
       pollWhileVisible(
         Effect.suspend(() =>
           isCurrentWorkspace(id, hostKey)
-            ? fetchRuntimeProgram({ viewing: true }).pipe(Effect.asVoid)
+            ? fetchRuntimeProgram({ viewing: true, polling: true }).pipe(Effect.asVoid)
             : Effect.void,
         ),
         "3 seconds",

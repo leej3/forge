@@ -2217,7 +2217,7 @@ describe("WorkspaceTerminalView", () => {
     // The showing view's open read and polls tell the host someone is viewing.
     expect(mocks.workspaceRuntimeParams.mock.calls.map(([params]) => params)).toEqual([
       { viewing: true },
-      { viewing: true },
+      { viewing: true, polling: true },
     ]);
     setIntervalSpy.mockRestore();
   });

@@ -47,6 +47,7 @@ export interface WorkspaceRuntimePort {
   readonly read: (
     target: WorkspaceRuntimeTarget,
     viewing?: boolean,
+    polling?: boolean,
   ) => Effect.Effect<WorkspaceRuntimeState, WorkspaceRuntimePortFailure>;
   readonly launch: (
     target: WorkspaceRuntimeTarget,
@@ -114,6 +115,7 @@ export interface WorkspaceRuntimeReadOptions {
   readonly force?: boolean | undefined;
   /** The workspace view is showing: the host counts it as a viewer and resumes idle-stopped agents. */
   readonly viewing?: boolean | undefined;
+  readonly polling?: boolean | undefined;
 }
 
 export interface AcceptedWorkspaceLaunchReconciliation {
@@ -1165,7 +1167,8 @@ export function makeWorkspaceRuntimeWorkflow(
             ]
           >([existing.fiber, current]);
         }
-        return FiberMap.run(reads, owner, port.read(target, options.viewing)).pipe(
+        const request = options.polling === true ? port.read(target, options.viewing, true) : port.read(target, options.viewing);
+        return FiberMap.run(reads, owner, request).pipe(
           Effect.map((nextFiber) => [nextFiber, new Map(current).set(owner, { targetKey, fiber: nextFiber })]),
         );
       });
@@ -1388,19 +1391,20 @@ async function rawResponseBody(response: Response): Promise<unknown> {
 export const WorkspaceRuntimePortLive = Effect.gen(function* () {
   const api = yield* GeneratedApi;
 
-  const read = Effect.fn("WorkspaceRuntimePort.read")(function* (target: WorkspaceRuntimeTarget, viewing?: boolean) {
+  const read = Effect.fn("WorkspaceRuntimePort.read")(function* (target: WorkspaceRuntimeTarget, viewing?: boolean, polling?: boolean) {
     const { workspaceId, hostKey } = target;
+    const query = viewing === true ? { viewing: true, ...(polling ? { polling: true } : {}) } : {};
     if (hostKey !== undefined) {
       const data = yield* api.execute<unknown>("load fleet workspace runtime", (signal) =>
         hostKey.startsWith("devbox:")
           ? api.client.DevboxesService.getDevboxRuntime(
               { connectionId: hostKey.slice(7), id: workspaceId },
-              viewing === true ? { viewing } : {},
+              query,
               { signal },
             )
           : api.client.FleetService.getFleetWorkspaceRuntime(
               { hostKey, id: workspaceId },
-              viewing === true ? { viewing: true } : {},
+              query,
               { signal },
             ),
       );
@@ -1417,7 +1421,7 @@ export const WorkspaceRuntimePortLive = Effect.gen(function* () {
       };
     }
     const runtime = yield* api.execute("load workspace runtime", (signal) =>
-      api.client.WorkspacesService.getWorkspaceRuntime({ id: workspaceId }, viewing === true ? { viewing } : {}, {
+      api.client.WorkspacesService.getWorkspaceRuntime({ id: workspaceId }, query, {
         signal,
       }),
     );

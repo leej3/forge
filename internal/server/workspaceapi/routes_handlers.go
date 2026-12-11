@@ -141,6 +141,7 @@ type getWorkspaceRuntimeInput struct {
 	// Viewing marks a read from the workspace view while it shows; only such
 	// reads count as a viewer for idle stop and resume idle-stopped agents.
 	Viewing bool `query:"viewing" doc:"Set to true when the workspace view is showing."`
+	Polling bool `query:"polling" doc:"Set on repeated runtime polls after opening the workspace."`
 }
 
 type launchWorkspaceRuntimeSessionInput struct {
@@ -2681,6 +2682,15 @@ func (s *Handler) getWorkspaceRuntime(
 	ctx context.Context,
 	input *getWorkspaceRuntimeInput,
 ) (*getWorkspaceRuntimeOutput, error) {
+	if input.Viewing && !input.Polling {
+		summary, err := s.getRuntimeWorkspace(ctx, input.ID)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.workspaces.PrepareWorkspaceOpen(ctx, &summary.Workspace); err != nil {
+			return nil, httpapi.Internal("prepare workspace checkout: " + err.Error())
+		}
+	}
 	result, err := s.GetWorkspaceRuntimeService(ctx, input.ID, input.Viewing)
 	if err != nil {
 		return nil, err
@@ -3415,6 +3425,9 @@ func (s *Handler) getReadyRuntimeWorkspace(
 		return nil, httpapi.Conflict(httpapi.CodeConflict,
 			"workspace not ready (status: "+summary.Status+")", nil)
 	}
+	if err := s.workspaces.PrepareWorkspaceOpen(ctx, &summary.Workspace); err != nil {
+		return nil, httpapi.Internal("prepare workspace checkout: " + err.Error())
+	}
 	return summary, nil
 }
 
@@ -3498,6 +3511,9 @@ func (s *Handler) DeleteWorkspace(
 	if err != nil {
 		if admitted {
 			s.persistWorkspaceDeletionFailure(ctx, input.ID, err.Error())
+		}
+		if conflict, ok := errors.AsType[*workspace.ChildRemovalConflict](err); ok {
+			return nil, httpapi.Conflict(httpapi.CodeWorktreeDirty, conflict.Error(), nil)
 		}
 		if condition, ok := errors.AsType[*worktree.ConditionError](err); ok {
 			switch condition.Reason {

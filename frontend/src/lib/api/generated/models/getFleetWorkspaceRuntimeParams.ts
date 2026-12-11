@@ -5,4 +5,6 @@
 export type GetFleetWorkspaceRuntimeParams = {
   /** Set to true when the workspace view is showing. */
   viewing?: boolean;
+  /** Set on repeated runtime polls after opening the workspace. */
+  polling?: boolean;
 };

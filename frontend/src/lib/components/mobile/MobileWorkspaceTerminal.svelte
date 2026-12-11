@@ -407,7 +407,7 @@
     return visible && document.visibilityState === "visible";
   }
 
-  function readRuntime(force = false, viewing = false) {
+  function readRuntime(force = false, viewing = false, polling = false) {
     const id = workspaceId;
     const activeHostKey = hostKey;
     const admission =
@@ -417,7 +417,7 @@
     return Effect.gen(function* () {
       if (admission !== undefined) queuedLaunchRead = admission;
       const workflow = yield* WorkspaceRuntimeWorkflow;
-      const result = yield* workflow.read(runtimeOwner, id, activeHostKey, { force, viewing });
+      const result = yield* workflow.read(runtimeOwner, id, activeHostKey, { force, viewing, ...(polling ? { polling: true } : {}) });
       if (Option.isSome(result) && workspaceId === id && hostKey === activeHostKey) {
         yield* Effect.sync(() => {
           applyRuntime(result.value);
@@ -564,7 +564,7 @@
   function refreshWorkspaceState() {
     return Effect.gen(function* () {
       if (workspace?.status !== "ready") yield* loadWorkspace();
-      if (workspace?.status === "ready") yield* readRuntime(false, viewingNow());
+      if (workspace?.status === "ready") yield* readRuntime(false, viewingNow(), true);
     });
   }
 

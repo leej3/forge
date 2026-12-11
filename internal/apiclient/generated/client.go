@@ -16875,6 +16875,7 @@ func (c *Client) GetDevboxRuntimeWithResponse(ctx context.Context, options *GetD
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"polling": {Style: "form", Explode: &[]bool{false}[0]},
 		"viewing": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -43682,6 +43683,7 @@ func (c *Client) GetWorkspaceRuntimeWithResponse(ctx context.Context, options *G
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"polling": {Style: "form", Explode: &[]bool{false}[0]},
 		"viewing": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -45535,6 +45537,7 @@ func (c *Client) RetryDevboxWorkspaceRaw(ctx context.Context, httpClient *http.C
 func (c *Client) GetDevboxRuntimeRaw(ctx context.Context, httpClient *http.Client, options *GetDevboxRuntimeRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"polling": {Style: "form", Explode: &[]bool{false}[0]},
 		"viewing": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -52309,6 +52312,7 @@ func (c *Client) RevealWorkspaceRaw(ctx context.Context, httpClient *http.Client
 func (c *Client) GetWorkspaceRuntimeRaw(ctx context.Context, httpClient *http.Client, options *GetWorkspaceRuntimeRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"polling": {Style: "form", Explode: &[]bool{false}[0]},
 		"viewing": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -53331,6 +53335,7 @@ func NewGetDevboxRuntimeRequest(ctx context.Context, baseURL string, options *Ge
 	c := NewClient(apiClient)
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"polling": {Style: "form", Explode: &[]bool{false}[0]},
 		"viewing": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -60518,6 +60523,7 @@ func NewGetWorkspaceRuntimeRequest(ctx context.Context, baseURL string, options 
 	c := NewClient(apiClient)
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"polling": {Style: "form", Explode: &[]bool{false}[0]},
 		"viewing": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -64458,6 +64464,9 @@ type GetDevboxFilesQuery struct {
 type GetDevboxRuntimeQuery struct {
 	// Viewing Set to true when the workspace view is showing.
 	Viewing *bool `json:"viewing,omitempty"`
+
+	// Polling Set on repeated runtime polls after opening the workspace.
+	Polling *bool `json:"polling,omitempty"`
 }
 
 type ListDevboxAcpSessionsQuery struct {
@@ -64602,6 +64611,9 @@ type GetFleetWorkspaceFilesQuery struct {
 type GetFleetWorkspaceRuntimeQuery struct {
 	// Viewing Set to true when the workspace view is showing.
 	Viewing *bool `json:"viewing,omitempty"`
+
+	// Polling Set on repeated runtime polls after opening the workspace.
+	Polling *bool `json:"polling,omitempty"`
 }
 
 type ListFleetWorkspaceAcpSessionsQuery struct {
@@ -65140,6 +65152,9 @@ type GetWorkspaceFilesQuery struct {
 type GetWorkspaceRuntimeQuery struct {
 	// Viewing Set to true when the workspace view is showing.
 	Viewing *bool `json:"viewing,omitempty"`
+
+	// Polling Set on repeated runtime polls after opening the workspace.
+	Polling *bool `json:"polling,omitempty"`
 }
 
 type ListWorkspaceAcpSessionsQuery struct {

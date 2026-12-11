@@ -16219,6 +16219,13 @@ paths:
           schema:
             description: Set to true when the workspace view is showing.
             type: boolean
+        - description: Set on repeated runtime polls after opening the workspace.
+          explode: false
+          in: query
+          name: polling
+          schema:
+            description: Set on repeated runtime polls after opening the workspace.
+            type: boolean
         - in: path
           name: connection_id
           required: true
@@ -19376,6 +19383,11 @@ paths:
         - description: Set to true when the workspace view is showing.
           in: query
           name: viewing
+          schema:
+            type: boolean
+        - description: Set on repeated runtime polls after opening the workspace.
+          in: query
+          name: polling
           schema:
             type: boolean
       responses:
@@ -32304,6 +32316,13 @@ paths:
           name: viewing
           schema:
             description: Set to true when the workspace view is showing.
+            type: boolean
+        - description: Set on repeated runtime polls after opening the workspace.
+          explode: false
+          in: query
+          name: polling
+          schema:
+            description: Set on repeated runtime polls after opening the workspace.
             type: boolean
       responses:
         "200":
