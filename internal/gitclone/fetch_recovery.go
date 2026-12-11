@@ -120,7 +120,7 @@ func noPossibleGitWriter(ctx context.Context, dir string, changed time.Time) boo
 		p := &process.Process{Pid: pid}
 		name, err := p.NameWithContext(ctx)
 		if err != nil || strings.TrimSpace(name) == "" || name == "." {
-			if gone(ctx, p) {
+			if kernelRulesOutGit(pid) || gone(ctx, p) {
 				continue
 			}
 			return false
