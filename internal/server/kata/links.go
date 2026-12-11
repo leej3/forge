@@ -147,6 +147,14 @@ func (h *Handler) listProviderKataLinks(
 ) (*kataEffectiveLinksOutput, error) {
 	subject, err := h.resolveProviderKataLinkSubject(ctx, kind, provider, host, owner, name, number)
 	if err != nil {
+		if problem, ok := errors.AsType[*httpapi.ProblemError](err); ok && problem.Status == http.StatusNotFound &&
+			kind == db.KataLinkSubjectPullRequest && h.hubPullLinks != nil {
+			links, err := h.hubPullLinks(ctx, provider, host, owner, name, number)
+			if err != nil {
+				return nil, err
+			}
+			return &kataEffectiveLinksOutput{Body: links}, nil
+		}
 		return nil, err
 	}
 	links, err := h.db.ListKataIssueLinks(ctx, subject)

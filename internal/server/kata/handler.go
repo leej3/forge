@@ -20,7 +20,11 @@ import (
 // Deps contains the committed state and shared services consumed by Kata.
 // Defaults preserve the normal local Kata discovery behavior while allowing
 // tests and alternate composition roots to supply owned transports/catalogs.
+// HubPullLinks reads provider-owned PR links when a spoke has no local PR.
+type HubPullLinks func(context.Context, string, string, string, string, int) (EffectiveLinksResponse, error)
+
 type Deps struct {
+	HubPullLinks HubPullLinks
 	DB           *db.DB
 	Resolver     *httpapi.RepositoryResolver
 	Config       ConfigSnapshot
@@ -43,6 +47,7 @@ type Deps struct {
 
 // Handler owns Kata routes, daemon caches, and their lifecycle.
 type Handler struct {
+	hubPullLinks HubPullLinks
 	db           *db.DB
 	resolver     *httpapi.RepositoryResolver
 	workspaces   *workspace.Manager
@@ -108,6 +113,7 @@ func New(deps Deps) *Handler {
 		newHTTPTransport = newDefaultKataDaemonTransport
 	}
 	return &Handler{
+		hubPullLinks:           deps.HubPullLinks,
 		db:                     deps.DB,
 		resolver:               deps.Resolver,
 		config:                 cloneConfigSnapshot(deps.Config),

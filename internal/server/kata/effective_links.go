@@ -44,6 +44,9 @@ type kataLinkDiagnostic struct {
 	Reason   string `json:"reason"`
 }
 
+// EffectiveLinksResponse is the provider link payload exchanged between fleet nodes.
+type EffectiveLinksResponse = kataEffectiveLinksResponse
+
 type kataEffectiveLinksResponse struct {
 	State       string               `json:"state" enum:"complete,partial,unavailable"`
 	Links       []kataEffectiveLink  `json:"links" nullable:"false"`

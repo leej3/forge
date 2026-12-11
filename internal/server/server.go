@@ -1022,7 +1022,12 @@ func newServer(
 		WorkspaceTargetSource:       workspaceTargetSource,
 	})
 	if !options.ExecutionWorker {
+		var hubPullLinks kata.HubPullLinks
+		if s.providerSource != nil {
+			hubPullLinks = s.providerSource.PullKataLinks
+		}
 		s.kataAPI = kata.New(kata.Deps{
+			HubPullLinks:           hubPullLinks,
 			DB:                     database,
 			Resolver:               repoResolver,
 			Config:                 streamapi.KataConfigSnapshot(cfg),

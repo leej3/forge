@@ -1869,3 +1869,30 @@ func TestSpokeForwardsUntrackedOpenToHub(t *testing.T) {
 	require.Equal(t, "/api/v1/repos/untracked-opens", got.path)
 	require.JSONEq(t, `{"provider":"github","host":"github.com","owner":"other","name":"repo"}`, string(got.body))
 }
+
+func TestSpokeReadsMissingPullKataLinksFromHub(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	const links = `{"state":"complete","links":[{"daemon_id":"primary","issue_uid":"uid","reference":"demo#example","provenance":["direct"],"daemon_health":"healthy"}],"diagnostics":[]}`
+	paths := make(chan string, 2)
+	hub := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/kata-links") {
+			http.NotFound(w, r)
+			return
+		}
+		paths <- r.URL.Path
+		require.Equal(t, "GET", r.Method)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, links)
+	}))
+	t.Cleanup(hub.Close)
+	spoke, _ := newFederatedProviderNodeForTest(t, proxyTestNodeID, hub.URL, hub.Client())
+	for _, prefix := range []string{"", "/host/github.com"} {
+		path := "/api/v1" + prefix + "/pulls/github/fixture/project/3/kata-links"
+		response := testutil.DoJSON(t, spoke, http.MethodGet, path, nil)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		require.Contains(t, response.Body.String(), "demo#example")
+		require.Equal(t, path, <-paths)
+		write := testutil.DoJSON(t, spoke, http.MethodPost, path, map[string]string{"daemon_id": "primary", "project_uid": "fixture", "issue_uid": "demo"})
+		require.Equal(t, http.StatusNotFound, write.Code, write.Body.String())
+	}
+}

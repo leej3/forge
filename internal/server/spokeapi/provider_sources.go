@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/issueapi"
 	"go.kenn.io/forge/internal/server/itemapi"
+	"go.kenn.io/forge/internal/server/kata"
 	"go.kenn.io/forge/internal/server/pullapi"
 	"go.kenn.io/forge/internal/server/worklistapi"
 	"go.kenn.io/forge/internal/server/workspaceapi"
@@ -562,6 +563,26 @@ func (s *HubProviderSource) listPullsPage(ctx context.Context, query pullapi.Lis
 		return nil, err
 	}
 	return rows, nil
+}
+
+func (s *HubProviderSource) PullKataLinks(ctx context.Context, provider, host, owner, name string, number int) (kata.EffectiveLinksResponse, error) {
+	var links kata.EffectiveLinksResponse
+	var request *http.Request
+	var err error
+	if host == "" {
+		request, err = generated.NewListPullRequestKataLinksRequest(ctx, "/api/v1", &generated.ListPullRequestKataLinksRequestOptions{
+			PathParams: &generated.ListPullRequestKataLinksPath{Provider: provider, Owner: owner, Name: name, Number: int64(number)},
+		})
+	} else {
+		request, err = generated.NewListPullRequestKataLinksOnHostRequest(ctx, "/api/v1", &generated.ListPullRequestKataLinksOnHostRequestOptions{
+			PathParams: &generated.ListPullRequestKataLinksOnHostPath{Provider: provider, PlatformHost: host, Owner: owner, Name: name, Number: int64(number)},
+		})
+	}
+	if err != nil {
+		return links, err
+	}
+	err = s.exchange(ctx, federationauth.ScopeProviderRead, request, &links)
+	return links, err
 }
 
 func (s *HubProviderSource) GetPull(
