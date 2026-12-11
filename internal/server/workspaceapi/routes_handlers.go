@@ -3520,7 +3520,7 @@ func (s *Handler) DeleteWorkspace(
 			case worktree.ReasonInitializedSubmodule:
 				return nil, httpapi.Conflict(httpapi.CodeWorktreeDirty, "workspace contains a checked-out submodule or its local history", nil)
 			case worktree.ReasonDirty:
-				return nil, httpapi.Conflict(httpapi.CodeWorktreeDirty, "workspace contains unsaved or ignored files", nil)
+				return nil, httpapi.Conflict(httpapi.CodeWorktreeDirty, "workspace contains unsaved or untracked files", nil)
 			}
 		}
 		if _, ok := errors.AsType[*workspaceDirtyDeletionError](err); ok {

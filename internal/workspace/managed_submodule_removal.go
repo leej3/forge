@@ -57,7 +57,7 @@ func removalPathWithin(parent, path string) bool {
 }
 
 func planWorkspaceRemoval(ctx context.Context, scope *worktree.Scope, ws *Workspace, reg worktree.Registration, force bool) (worktree.RemovalRequest, *childRemovalPlan, error) {
-	req := worktree.RemovalRequest{Path: ws.WorktreePath, Force: force, IncludeIgnored: true, Authority: worktree.ExactRegisteredPath}
+	req := worktree.RemovalRequest{Path: ws.WorktreePath, Force: force, Authority: worktree.ExactRegisteredPath}
 	// Let kwt enforce the usual admission rules and distinguish clean
 	// checkouts with populated modules from other failures.
 	probe := req
@@ -86,7 +86,7 @@ func planWorkspaceRemoval(ctx context.Context, scope *worktree.Scope, ws *Worksp
 	if plan.installed > 0 {
 		req.Force = true // Native Git requires this even for a verified, clean submodule.
 		if !force {
-			req.Conditions = &worktree.RemovalConditions{RequireClean: true, IncludeIgnored: true, ExpectedGitDir: reg.GitDir}
+			req.Conditions = &worktree.RemovalConditions{RequireClean: true, ExpectedGitDir: reg.GitDir}
 		}
 		req.Identity = workspaceIdentity(ws)
 		req.Authority = worktree.MatchingIdentity
@@ -103,32 +103,30 @@ func (p *childRemovalPlan) refuse(path, reason string) error {
 }
 
 func (p *childRemovalPlan) inspect(ctx context.Context, parent, admin string) error {
-	if p.force {
-		// An untracked nested repository can own a sibling checkout. Git's
-		// forced recursive unlink cannot establish ownership of that repository.
-		untracked, err := removalGit(ctx, parent, "ls-files", "--others", "--directory", "-z")
-		if err != nil {
-			return p.refuse(parent, "cannot inspect untracked paths")
+	// Ordinary Git removes ignored directories too. A nested repository may
+	// own another checkout, independently of its ignored status.
+	untracked, err := removalGit(ctx, parent, "ls-files", "--others", "--directory", "-z")
+	if err != nil {
+		return p.refuse(parent, "cannot inspect untracked paths")
+	}
+	for name := range strings.SplitSeq(untracked, "\x00") {
+		if !strings.HasSuffix(name, "/") || !filepath.IsLocal(name) {
+			continue
 		}
-		for name := range strings.SplitSeq(untracked, "\x00") {
-			if !strings.HasSuffix(name, "/") || !filepath.IsLocal(name) {
-				continue
-			}
-			err := filepath.WalkDir(filepath.Join(parent, name), func(path string, d fs.DirEntry, err error) error {
-				if err != nil {
-					return err
-				}
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				if d.Name() == ".git" {
-					return p.refuse(path, "untracked nested repository has no verified workspace registration")
-				}
-				return nil
-			})
+		err := filepath.WalkDir(filepath.Join(parent, name), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if d.Name() == ".git" {
+				return p.refuse(path, "untracked nested repository has no verified workspace registration")
+			}
+			return nil
+		})
+		if err != nil {
+			return err
 		}
 	}
 	entries, err := removalGit(ctx, parent, "ls-files", "--stage", "-z")
@@ -237,9 +235,9 @@ func (p *childRemovalPlan) verifyChild(ctx context.Context, child, admin, expect
 	if err != nil || strings.TrimSpace(head) != expected {
 		return p.refuse(child, "checked-out commit differs from the saved submodule")
 	}
-	status, err := removalGit(ctx, child, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=all", "--ignore-submodules=none")
+	status, err := removalGit(ctx, child, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
 	if err != nil || status != "" {
-		return p.refuse(child, "contains unsaved, untracked, or ignored files")
+		return p.refuse(child, "contains unsaved or untracked files")
 	}
 	flags, err := removalGit(ctx, child, "ls-files", "-v", "-z")
 	if err != nil {
