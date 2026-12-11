@@ -98,12 +98,12 @@ func TestManagedCloneExcludeIsWorktreeScoped(t *testing.T) {
 	require.NoError(ensureManagedCloneExclude(t.Context(), commonDir, firstWorktree, "review*data"))
 	assert.Equal(
 		t, "true", strings.TrimSpace(string(runWorkspaceTestGit(
-			t, commonDir, "config", "--local", "--get", "core.bare",
+			t, commonDir, "config", "--worktree", "--get", "core.bare",
 		))),
 	)
 	assert.Equal(
 		t, "false", strings.TrimSpace(string(runWorkspaceTestGit(
-			t, firstWorktree, "config", "--worktree", "--get", "core.bare",
+			t, firstWorktree, "rev-parse", "--is-bare-repository",
 		))),
 	)
 	assert.Equal(
@@ -322,4 +322,36 @@ func TestRefreshManagedCloneExcludeSkipsALinkedWorktreeWithoutWorktreeConfig(t *
 	runWorkspaceTestGit(t, commonDir, "worktree", "add", "-b", "first", worktree, "main")
 
 	require.NoError(t, refreshManagedCloneExclude(t.Context(), worktree))
+}
+
+func TestManagedCloneWorktreeConfigMigratesExistingBareSettings(t *testing.T) {
+	bare := setupBareCloneForWorkspaceGitTest(t)
+	existing := filepath.Join(t.TempDir(), "existing")
+	runWorkspaceTestGit(t, bare, "worktree", "add", "--detach", existing, "HEAD")
+	gitDir := strings.TrimSpace(string(runWorkspaceTestGit(t, existing, "rev-parse", "--absolute-git-dir")))
+	runWorkspaceTestGit(t, bare, "config", "--file", filepath.Join(gitDir, "config.worktree"), "core.bare", "false")
+	stale := filepath.Join(t.TempDir(), "reused")
+	runWorkspaceTestGit(t, bare, "worktree", "add", "--detach", stale, "HEAD")
+	require.NoError(t, os.Rename(stale, stale+"-moved"))
+	runWorkspaceTestGit(t, filepath.Dir(stale), "init", "--initial-branch=main", stale)
+	replacementConfig := filepath.Join(stale, ".git", "config.worktree")
+	require.NoError(t, os.WriteFile(replacementConfig, []byte("[probe]\n value = unchanged\n"), 0o600))
+	runWorkspaceTestGit(t, bare, "config", "--local", "extensions.worktreeConfig", "true")
+	require.NoError(t, os.WriteFile(filepath.Join(existing, "unsaved.txt"), []byte("keep"), 0o600))
+	// The older layout left core.bare=true in shared config, including on retries.
+	for range 2 {
+		require.NoError(t, enableManagedCloneWorktreeConfig(t.Context(), bare))
+	}
+	require.Equal(t, "true", strings.TrimSpace(string(runWorkspaceTestGit(t, bare, "rev-parse", "--is-bare-repository"))))
+	require.Equal(t, "false", strings.TrimSpace(string(runWorkspaceTestGit(t, existing, "config", "--bool", "core.bare"))))
+	data, err := os.ReadFile(filepath.Join(existing, "unsaved.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "keep", string(data))
+	replacement, err := os.ReadFile(replacementConfig)
+	require.NoError(t, err)
+	require.Equal(t, "[probe]\n value = unchanged\n", string(replacement))
+	checkout := filepath.Join(t.TempDir(), "new")
+	runWorkspaceTestGit(t, bare, "worktree", "add", "--detach", "--no-checkout", checkout, "HEAD")
+	runWorkspaceTestGit(t, checkout, "reset", "--hard", "HEAD")
+	require.Equal(t, "false", strings.TrimSpace(string(runWorkspaceTestGit(t, checkout, "rev-parse", "--is-bare-repository"))))
 }

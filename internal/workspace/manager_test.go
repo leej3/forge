@@ -8313,3 +8313,60 @@ func TestBitbucketDataCenterWorktreeBase(t *testing.T) {
 		require.Equal(t, "origin", base.Remote)
 	}
 }
+
+func TestManagedIssueAnnexCloneStartsWithoutPayload(t *testing.T) {
+	if _, err := exec.LookPath("git-annex"); err != nil {
+		t.Skip("git-annex is required")
+	}
+	ctx := t.Context()
+	database := openTestDB(t)
+	source, remote, host := setupHTTPWorktreeBaseForWorkspaceGitTest(t, "feature/source")
+	runWorkspaceTestGit(t, source, "config", "--local", "annex.private", "true")
+	runWorkspaceTestGit(t, source, "annex", "init", "--no-autoenable")
+	require.NoError(t, os.WriteFile(filepath.Join(source, "payload.bin"), []byte("measurement"), 0o600))
+	runWorkspaceTestGit(t, source, "annex", "add", "--force-large", "--", "payload.bin")
+	t.Cleanup(func() {
+		_, err := gitsafe.Runner().Output(context.Background(), source, "annex", "drop", "--force", "--", "payload.bin")
+		require.NoError(t, err)
+	})
+	runWorkspaceTestGit(t, source, "commit", "-m", "Save measurement")
+	runWorkspaceTestGit(t, source, "push", remote, "HEAD:refs/heads/main")
+	runWorkspaceTestGit(t, remote, "update-server-info")
+	repoID := seedRepo(t, database, host, "acme", "widget")
+	require.NoError(t, database.UpdateRepoProviderObservation(ctx, repoID, db.RepoProviderMetadata{
+		CloneURL: "http://" + host + "/acme/widget.git", DefaultBranch: "main",
+	}, nil, nil))
+	seedIssue(t, database, repoID, 11, "Synthetic measurement")
+	clones := gitclone.New(t.TempDir(), nil)
+	clones.SetAllowInsecureHTTP("github", host, true)
+	manager := newTestManager(t, database, t.TempDir())
+	manager.SetClones(clones)
+	tmuxScript, _ := writeRecorderScript(t)
+	manager.SetTmuxCommand([]string{tmuxScript})
+	ws, err := manager.CreateIssue(ctx, host, "acme", "widget", 11, CreateIssueOptions{Provider: "github"})
+	require.NoError(t, err)
+	require.NoError(t, manager.Setup(ctx, ws))
+	require.Equal(t, "ready", ws.Status)
+	payload := filepath.Join(ws.WorktreePath, "payload.bin")
+	link, err := os.Readlink(payload)
+	require.NoError(t, err)
+	require.Contains(t, link, "annex/objects/")
+	_, err = os.ReadFile(payload)
+	require.Error(t, err)
+	runWorkspaceTestGit(t, ws.WorktreePath, "config", "--local", "annex.private", "true")
+	runWorkspaceTestGit(t, ws.WorktreePath, "config", "--local", "user.name", "Fixture")
+	runWorkspaceTestGit(t, ws.WorktreePath, "config", "--local", "user.email", "fixture@example.invalid")
+	runWorkspaceTestGit(t, ws.WorktreePath, "annex", "init", "--no-autoenable")
+	_, err = os.ReadFile(payload)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	runWorkspaceTestGit(t, ws.WorktreePath, "remote", "add", "content-source", source)
+	require.Equal(t, "false", strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "--is-bare-repository"))))
+	runWorkspaceTestGit(t, ws.WorktreePath, "annex", "get", "--from", "content-source", "--", "payload.bin")
+	t.Cleanup(func() {
+		_, err := gitsafe.Runner().Output(context.Background(), ws.WorktreePath, "annex", "drop", "--force", "--", "payload.bin")
+		require.NoError(t, err)
+	})
+	actual, err := os.ReadFile(payload)
+	require.NoError(t, err)
+	require.Equal(t, "measurement", string(actual))
+}

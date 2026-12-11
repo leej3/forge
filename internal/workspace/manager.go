@@ -1540,6 +1540,14 @@ func (m *Manager) SetupWithOptions(
 		remote = gitSetupDir.remote
 	}
 	nextStage("finalize")
+	if managedClone {
+		err := m.withRepoLockForGitDir(ctx, commonDir, func(*worktree.Scope) error {
+			return enableManagedCloneWorktreeConfig(ctx, commonDir)
+		})
+		if err != nil {
+			return m.failSetup(ctx, ws.ID, workspaceSetupStageWorktree, err)
+		}
+	}
 	if err := m.configureExecutionWorktree(ctx, ws.WorktreePath, remote, ws.ProjectID != ""); err != nil {
 		return m.failSetup(ctx, ws.ID, workspaceSetupStageWorktree, err)
 	}

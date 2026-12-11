@@ -25,7 +25,6 @@ import (
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/kit/atomicfile"
 	gitcmd "go.kenn.io/kit/git/cmd"
-	gitworktree "go.kenn.io/kit/git/worktree"
 )
 
 const (
@@ -226,6 +225,40 @@ func rejectTrackedOrSymlinkedSnapshotDir(
 	return nil
 }
 
+// enableManagedCloneWorktreeConfig keeps the shared clone bare while tools in
+// its linked checkouts see a working tree. The main repository owns both
+// configuration files, even if a stale checkout path now belongs elsewhere.
+func enableManagedCloneWorktreeConfig(ctx context.Context, commonDir string) error {
+	sharedBare, err := gitCombinedOutput(
+		ctx, commonDir, "config", "--local", "--bool", "--get", "core.bare",
+	)
+	if err != nil {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); !ok || exitErr.ExitCode() != 1 {
+			return fmt.Errorf("inspect managed clone core.bare: %w", err)
+		}
+	}
+	moveBare := strings.TrimSpace(sharedBare) == "true"
+	if moveBare {
+		// The main worktree must retain its bare setting after the extension
+		// is enabled. Ordinary git worktree add must not inherit that value.
+		if _, err := gitCombinedOutput(ctx, commonDir, "config", "--file", filepath.Join(commonDir, "config.worktree"), "core.bare", "true"); err != nil {
+			return fmt.Errorf("configure bare main worktree: %w", err)
+		}
+
+	}
+	if _, err := gitCombinedOutput(
+		ctx, commonDir, "config", "--local", "extensions.worktreeConfig", "true",
+	); err != nil {
+		return fmt.Errorf("enable managed clone worktree configuration: %w", err)
+	}
+	if moveBare {
+		if _, err := gitCombinedOutput(ctx, commonDir, "config", "--local", "--unset-all", "core.bare"); err != nil {
+			return fmt.Errorf("move core.bare to the main worktree: %w", err)
+		}
+	}
+	return nil
+}
+
 func ensureManagedCloneExclude(
 	ctx context.Context, commonDir, workspacePath, relativeDir string,
 ) error {
@@ -251,43 +284,8 @@ func ensureManagedCloneExclude(
 		return errors.New("managed workspace must be a linked worktree")
 	}
 
-	sharedBare, err := gitCombinedOutput(
-		ctx, commonDir, "config", "--local", "--bool", "--get", "core.bare",
-	)
-	if err != nil {
-		if exitErr, ok := errors.AsType[*exec.ExitError](err); !ok || exitErr.ExitCode() != 1 {
-			return fmt.Errorf("inspect managed clone core.bare: %w", err)
-		}
-	}
-	if strings.TrimSpace(sharedBare) == "true" {
-		worktreeList, err := gitCombinedOutput(ctx, commonDir, "worktree", "list", "--porcelain")
-		if err != nil {
-			return fmt.Errorf("list managed linked worktrees: %w", err)
-		}
-		for _, worktree := range gitworktree.ParsePorcelain(worktreeList) {
-			if worktree.Bare || worktree.Prunable {
-				continue
-			}
-			worktreeGitDir, err := gitCombinedOutput(
-				ctx, worktree.Path, "-c", "core.bare=false",
-				"rev-parse", "--path-format=absolute", "--git-dir",
-			)
-			if err != nil {
-				return fmt.Errorf("resolve managed linked worktree Git directory: %w", err)
-			}
-			if _, err := gitCombinedOutput(
-				ctx, commonDir, "config", "--file",
-				filepath.Join(strings.TrimSpace(worktreeGitDir), "config.worktree"),
-				"core.bare", "false",
-			); err != nil {
-				return fmt.Errorf("configure managed linked worktree: %w", err)
-			}
-		}
-	}
-	if _, err := gitCombinedOutput(
-		ctx, commonDir, "config", "--local", "extensions.worktreeConfig", "true",
-	); err != nil {
-		return fmt.Errorf("enable managed clone worktree configuration: %w", err)
+	if err := enableManagedCloneWorktreeConfig(ctx, commonDir); err != nil {
+		return err
 	}
 
 	excludePath := filepath.Join(canonicalGitDir, "forge-roborev-exclude")
