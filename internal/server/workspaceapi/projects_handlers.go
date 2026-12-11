@@ -391,12 +391,17 @@ func (s *Handler) registerProjectAtPath(
 				Owner: identity.Owner, Name: identity.Name,
 			}, platform.RepositoryKey{})
 			if resolveErr != nil {
-				return nil, resolveErr
+				// An origin the hub does not track is still a valid local project.
+				problem, ok := errors.AsType[*httpapi.ProblemError](resolveErr)
+				if !ok || problem.Status != http.StatusNotFound || problem.Code != httpapi.CodeRepoNotFound {
+					return nil, resolveErr
+				}
+			} else {
+				if repository == nil || repository.Key.IsZero() {
+					return nil, httpapi.Internal("hub returned an incomplete repository identity")
+				}
+				id = repository.ID
 			}
-			if repository == nil || repository.Key.IsZero() {
-				return nil, httpapi.Internal("hub returned an incomplete repository identity")
-			}
-			id = repository.ID
 		} else {
 			// Link the project only to a repository Forge tracks; an
 			// untracked remote has no provider-verified identity.

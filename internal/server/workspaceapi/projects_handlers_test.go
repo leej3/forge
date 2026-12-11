@@ -86,6 +86,47 @@ func TestRegisterProjectUsesHubRepositoryIdentity(t *testing.T) {
 	require.Equal(int64(1001), platformRepoID)
 }
 
+func TestRegisterProjectHandlesHubLookupFailure(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		err      error
+		register bool
+	}{
+		{"untracked origin", httpapi.NotFound(httpapi.CodeRepoNotFound, "untracked", nil), true},
+		{"unknown route", httpapi.NotFound(httpapi.CodeNotFound, "missing route", nil), false},
+		{"unavailable hub", errors.New("hub offline"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			database := dbtest.Open(t)
+			handler := New(Deps{
+				DB: database,
+				ResolveRepository: func(context.Context, providerplane.RepositoryRoute, platform.RepositoryKey) (*db.Repo, error) {
+					return nil, tc.err
+				},
+			})
+			t.Cleanup(func() {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), time.Second)
+				defer cancel()
+				require.NoError(t, handler.Shutdown(ctx))
+			})
+			created, err := handler.registerProjectAtPath(t.Context(), t.TempDir(), "Widget",
+				&platformIdentityPayload{Platform: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget"}, "main")
+			if !tc.register {
+				require.ErrorIs(t, err, tc.err)
+				require.Nil(t, created)
+				return
+			}
+			require.NoError(t, err)
+			var repoID sql.NullInt64
+			require.NoError(t, database.ReadDB().QueryRowContext(t.Context(),
+				`SELECT repo_id FROM forge_projects WHERE id = ?`, created.ID).Scan(&repoID))
+			require.False(t, repoID.Valid)
+		})
+	}
+}
+
 func TestRegisterProjectWithoutHubLinksOnlyTrackedRepository(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
