@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -728,6 +729,117 @@ func TestProjectWorkspaceFromLocalRepository(t *testing.T) {
 	_, err = os.Stat(local)
 	require.NoError(err)
 	require.NoError(d.DeleteProject(t.Context(), project.ID))
+}
+
+func TestLocalProjectKwtWorktreePlacement(t *testing.T) {
+	require := require.New(t)
+	base := gitfixture.ScratchDir(t)
+	configDir := t.TempDir()
+	t.Setenv("KWT_HOME", configDir)
+	t.Setenv("KENN_FORGE_LOCAL_WORKTREE_PLACEMENT", "kwt")
+	require.NoError(os.WriteFile(filepath.Join(configDir, "config.toml"), []byte(fmt.Sprintf(
+		"[worktree]\nbasedir = %q\n[naming]\ntemplate = \"{{.FullPath}}/{{.Branch}}\"\n", base)), 0600))
+	local := gitfixture.ScratchDir(t)
+	initFingerprintRepo(t, local)
+	runWorkspaceTestGit(t, local, "remote", "add", "origin", "https://github.com/acme/widget.git")
+	d := openTestDB(t)
+	project, err := d.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Display label", LocalPath: local, DefaultBranch: "main"})
+	require.NoError(err)
+	manager := newTestManager(t, d, t.TempDir())
+	tmux, _ := writeRecorderScript(t)
+	manager.SetTmuxCommand([]string{tmux})
+
+	dir := filepath.Join(base, "github.com", "acme", "widget")
+	require.NoDirExists(dir)
+
+	ws, err := manager.CreateAdHocFromProject(t.Context(), project, CreateAdHocOptions{BranchName: "experiment"})
+	require.NoError(err)
+	require.Equal(filepath.Join(dir, "experiment"), ws.WorktreePath)
+	require.NoError(manager.Setup(t.Context(), ws))
+	runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "--verify", "HEAD")
+	blocked := filepath.Join(dir, "occupied")
+	require.NoError(os.MkdirAll(blocked, 0700))
+	_, err = manager.CreateAdHocFromProject(t.Context(), project, CreateAdHocOptions{BranchName: "occupied"})
+	require.ErrorContains(err, "destination already exists")
+	require.DirExists(blocked)
+
+	t.Setenv("KENN_FORGE_LOCAL_WORKTREE_PLACEMENT", "forge")
+	stored, err := d.GetWorkspace(t.Context(), ws.ID)
+	require.NoError(err)
+	require.Equal(ws.WorktreePath, stored.WorktreePath)
+	require.NoError(manager.Setup(t.Context(), stored))
+	dirty, err := manager.Delete(t.Context(), ws.ID, false, nil)
+	require.NoError(err)
+	require.Empty(dirty)
+	require.NoDirExists(ws.WorktreePath)
+	require.DirExists(local)
+	require.DirExists(blocked)
+}
+
+func TestKwtWorkspaceReservesPathBeforeSetup(t *testing.T) {
+	require := require.New(t)
+	base := gitfixture.ScratchDir(t)
+	configDir := t.TempDir()
+	t.Setenv("KWT_HOME", configDir)
+	t.Setenv("KENN_FORGE_LOCAL_WORKTREE_PLACEMENT", "kwt")
+	require.NoError(os.WriteFile(filepath.Join(configDir, "config.toml"), []byte(fmt.Sprintf(
+		"[worktree]\nbasedir = %q\n[naming]\ntemplate = \"{{.FullPath}}/{{.Branch}}\"\n[naming.sanitize_chars]\n\"/\" = \"-\"\n", base)), 0600))
+	local := gitfixture.ScratchDir(t)
+	initFingerprintRepo(t, local)
+	runWorkspaceTestGit(t, local, "remote", "add", "origin", "https://github.com/acme/widget.git")
+	d := openTestDB(t)
+	p, err := d.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: local, DefaultBranch: "main"})
+	require.NoError(err)
+	mgr := newTestManager(t, d, t.TempDir())
+	tmux, _ := writeRecorderScript(t)
+	mgr.SetTmuxCommand([]string{tmux})
+	first, err := mgr.CreateAdHocFromProject(t.Context(), p, CreateAdHocOptions{BranchName: "feature/test"})
+	require.NoError(err)
+	require.Equal(filepath.Join(base, "github.com", "acme", "widget", "feature-test"), first.WorktreePath)
+	_, err = mgr.CreateAdHocFromProject(t.Context(), p, CreateAdHocOptions{BranchName: "feature-test"})
+	require.Error(err)
+	rows, err := d.ListWorkspaces(t.Context())
+	require.NoError(err)
+	require.Len(rows, 1)
+	require.NoError(mgr.Setup(t.Context(), first))
+	require.Equal("feature/test", strings.TrimSpace(string(runWorkspaceTestGit(t, first.WorktreePath, "branch", "--show-current"))))
+}
+
+func TestKwtWorkspacePreservesDestinationCreatedAfterReservation(t *testing.T) {
+	for _, kind := range []string{"directory", "checkout"} {
+		t.Run(kind, func(t *testing.T) {
+			require := require.New(t)
+			base := gitfixture.ScratchDir(t)
+			configDir := t.TempDir()
+			t.Setenv("KWT_HOME", configDir)
+			t.Setenv("KENN_FORGE_LOCAL_WORKTREE_PLACEMENT", "kwt")
+			require.NoError(os.WriteFile(filepath.Join(configDir, "config.toml"), []byte(fmt.Sprintf("[worktree]\nbasedir = %q\n", base)), 0600))
+			local := gitfixture.ScratchDir(t)
+			initFingerprintRepo(t, local)
+			d := openTestDB(t)
+			p, err := d.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Local", LocalPath: local, DefaultBranch: "main"})
+			require.NoError(err)
+			mgr := newTestManager(t, d, t.TempDir())
+			tmux, _ := writeRecorderScript(t)
+			mgr.SetTmuxCommand([]string{tmux})
+			ws, err := mgr.CreateAdHocFromProject(t.Context(), p, CreateAdHocOptions{BranchName: "experiment"})
+			require.NoError(err)
+			if kind == "checkout" {
+				runWorkspaceTestGit(t, local, "worktree", "add", "-b", "experiment", ws.WorktreePath)
+			} else {
+				require.NoError(os.MkdirAll(ws.WorktreePath, 0755))
+			}
+			require.Error(mgr.Setup(t.Context(), ws))
+			require.Error(mgr.Setup(t.Context(), ws))
+			dirty, err := mgr.Delete(t.Context(), ws.ID, true, nil)
+			require.NoError(err)
+			require.Empty(dirty)
+			require.DirExists(ws.WorktreePath)
+			if kind == "checkout" {
+				require.Equal("experiment", strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "branch", "--show-current"))))
+			}
+		})
+	}
 }
 
 func TestProjectWorkspaceBranchIdentityIsScopedToProject(t *testing.T) {

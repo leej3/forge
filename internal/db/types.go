@@ -1460,6 +1460,9 @@ type Workspace struct {
 	// ExternalWorktree marks a worktree Forge did not create. Forge never removes
 	// it or its branch.
 	ExternalWorktree bool `json:"-"`
+	// KwtPlacement reserves this path in a shared placement tree. Its exact
+	// workspace ownership marker is required for recovery and removal.
+	KwtPlacement bool `json:"-"`
 }
 
 const (

@@ -34,6 +34,7 @@ import (
 	gitcmd "go.kenn.io/kit/git/cmd"
 	managed "go.kenn.io/kit/git/managed"
 	gitremote "go.kenn.io/kit/git/remote"
+	"go.kenn.io/kwt"
 	"go.kenn.io/kwt/worktree"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -1032,6 +1033,27 @@ func (m *Manager) persistAdHocWorkspace(
 ) error {
 	for {
 		var err error
+		// Resolve placement before each insert. A branch collision can change the
+		// chosen branch, and kwt's naming template may use any part of it.
+		if ws.ProjectID != "" {
+			switch placement := os.Getenv("KENN_FORGE_LOCAL_WORKTREE_PLACEMENT"); placement {
+			case "", "forge":
+			case "kwt":
+				path, err := kwt.WorktreePlacement(ctx, branchDir, ws.GitHeadRef)
+				if err != nil {
+					return fmt.Errorf("resolve local project worktree placement: %w", err)
+				}
+				if _, err := os.Lstat(path); err == nil {
+					return fmt.Errorf("local project worktree destination already exists: %s", path)
+				} else if !errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("inspect local project worktree destination: %w", err)
+				}
+				ws.WorktreePath = path
+				ws.KwtPlacement = true
+			default:
+				return fmt.Errorf("invalid KENN_FORGE_LOCAL_WORKTREE_PLACEMENT %q (use forge or kwt)", placement)
+			}
+		}
 		if spec == nil {
 			err = m.db.InsertWorkspace(ctx, ws)
 		} else {
@@ -2064,6 +2086,12 @@ func (m *Manager) existingWorkspaceWorktreeProvenance(
 	commonDir string,
 	ws *Workspace,
 ) (workspaceWorktreeProvenance, error) {
+	if ws.KwtPlacement {
+		matches, err := m.workspaceRegistrationMatches(ctx, commonDir, ws.WorktreePath, ws.ID)
+		if err != nil || !matches {
+			return workspaceWorktreeProvenance{}, err
+		}
+	}
 	if ws.ProjectID != "" {
 		project, err := m.workspaceProject(ctx, ws)
 		if err != nil {
@@ -3151,6 +3179,15 @@ func (m *Manager) addWorktree(
 		if err != nil {
 			return err
 		}
+		if ws.KwtPlacement && registration.GitDir != "" {
+			matches, err := m.workspaceRegistrationMatches(ctx, gitDir.path, ws.WorktreePath, ws.ID)
+			if err != nil {
+				return err
+			}
+			if !matches {
+				return fmt.Errorf("workspace destination already registered to another checkout: %s", ws.WorktreePath)
+			}
+		}
 		if registration.GitDir != "" && ws.WorkspaceBranch != workspaceBranchUnknown {
 			// Keep Git's HEAD, index and reflog in place until reconstruction
 			// succeeds; a failed attempt must not lose the next retry's anchor.
@@ -3841,6 +3878,10 @@ func (m *Manager) cleanupWorkspaceArtifactsForDelete(
 	if err != nil {
 		return err
 	}
+	if ws.KwtPlacement && !ok {
+		// The path may now belong to a different checkout or application.
+		return nil
+	}
 	if !ok {
 		if err := quarantineOrphanedWorkspacePath(ctx, ws.WorktreePath); err != nil {
 			return err
@@ -3871,6 +3912,15 @@ func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 	state, err := scope.InspectRegistration(ctx, ws.WorktreePath)
 	if err != nil {
 		return err
+	}
+	if ws.KwtPlacement {
+		owner, err := scope.ReadIdentity(ctx, ws.WorktreePath, workspaceOwnershipMarkerFile)
+		if errors.Is(err, worktree.ErrWorktreeGenerationNotFound) || (err == nil && owner != ws.ID) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 	}
 	if state.Symlink {
 		return nil
@@ -3964,6 +4014,14 @@ func nextWorkspaceRecoveryPath(
 func (m *Manager) workspaceCleanupGitDir(
 	ctx context.Context, ws *Workspace,
 ) (string, bool, error) {
+	if ws.KwtPlacement {
+		gitDir, err := m.workspaceProjectCleanupDir(ctx, ws)
+		if err != nil || gitDir == "" {
+			return "", false, err
+		}
+		owned, err := m.workspaceRegistrationMatches(ctx, gitDir, ws.WorktreePath, ws.ID)
+		return gitDir, owned, err
+	}
 	if commonDir, err := worktreeCommonGitDir(ctx, ws.WorktreePath); err == nil {
 		owned, err := m.workspaceRegistrationMatches(
 			ctx, commonDir, ws.WorktreePath, ws.ID,

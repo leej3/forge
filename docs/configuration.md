@@ -1161,6 +1161,7 @@ Startup settings accept these environment variables:
 | `KENN_FORGE_ROBOREV_ENDPOINT` | Absolute HTTP(S) URL of a separate Roborev service |
 | `KENN_FORGE_ROBOREV_AUTH_KEY` | Native Roborev key: exactly 64 lowercase hex characters; requires an explicit endpoint |
 | `KENN_FORGE_DATA_DIR` | Data directory |
+| `KENN_FORGE_LOCAL_WORKTREE_PLACEMENT` | Use `kwt` to place new local-project workspaces using the service account’s kwt base directory and naming template. The default is `forge`. |
 | `KENN_FORGE_HOME` | Configuration/discovery home |
 
 `serve --host` and `--port` override environment values. Precedence runs from
@@ -1169,6 +1170,10 @@ values stop startup, and malformed TOML still fails. Runtime overrides survive
 file reloads and stay outside the saved TOML, so changing settings does not
 write deployment values into the file. Startup logs report the effective
 settings and where each one came from.
+
+With kwt placement, review a project's local configuration with `kwt config trust <repository>` before creating its workspace.
+Forge records the chosen path on creation and reuses it when resuming or deleting that workspace.
+Provider workspaces keep their existing placement.
 
 The image probes `/healthz` on IPv4 loopback using `KENN_FORGE_PORT` and a
 matching forwarded `Host`, including in trusted-proxy mode. If you choose a

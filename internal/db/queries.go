@@ -5059,7 +5059,7 @@ func workspaceKataMetadataJSON(ws *Workspace) (string, error) {
 const workspaceSelectTail = `w.repo_id, w.item_type, w.item_number, w.item_key, w.associated_pr_number,
  w.git_head_ref, w.mr_head_repo, w.workspace_branch, w.worktree_path, w.tmux_session,
  w.terminal_backend, w.status, w.error_message, w.created_at, w.kata_metadata,
- w.external_worktree, COALESCE(w.project_id, '')`
+ w.external_worktree, w.kwt_placement, COALESCE(w.project_id, '')`
 
 const workspaceSelectColumns = `w.id, w.platform, w.platform_host, w.repo_owner, w.repo_name, ` + workspaceSelectTail
 
@@ -5113,7 +5113,7 @@ func scanWorkspaceRow(
 		&ws.ItemType, &ws.ItemNumber, &ws.ItemKey, &ws.AssociatedPRNumber,
 		&ws.GitHeadRef, &ws.MRHeadRepo, &ws.WorkspaceBranch,
 		&ws.WorktreePath, &ws.TmuxSession, &ws.TerminalBackend, &ws.Status,
-		&ws.ErrorMessage, &ws.CreatedAt, &kataMetadataJSON, &ws.ExternalWorktree, &ws.ProjectID,
+		&ws.ErrorMessage, &ws.CreatedAt, &kataMetadataJSON, &ws.ExternalWorktree, &ws.KwtPlacement, &ws.ProjectID,
 	)
 	if err != nil {
 		return nil, err
@@ -5218,15 +5218,15 @@ func insertPreparedWorkspace(
 		     item_type, item_number, item_key, associated_pr_number,
 		     git_head_ref, mr_head_repo, workspace_branch,
 		     worktree_path, tmux_session, terminal_backend, status,
-		     error_message, kata_metadata, external_worktree, project_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		     error_message, kata_metadata, external_worktree, kwt_placement, project_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		ws.ID, ws.Platform, ws.PlatformHost, ws.RepoOwner, ws.RepoName,
 		sql.NullInt64{Int64: prepared.repoID, Valid: prepared.repoID != 0},
 		prepared.repoOwnerKey, prepared.repoNameKey, prepared.repoPathKey,
 		ws.ItemType, ws.ItemNumber, prepared.itemKey, ws.AssociatedPRNumber,
 		ws.GitHeadRef, ws.MRHeadRepo, ws.WorkspaceBranch,
 		ws.WorktreePath, ws.TmuxSession, ws.TerminalBackend, ws.Status,
-		ws.ErrorMessage, prepared.kataMetadataJSON, ws.ExternalWorktree, sql.NullString{String: ws.ProjectID, Valid: ws.ProjectID != ""},
+		ws.ErrorMessage, prepared.kataMetadataJSON, ws.ExternalWorktree, ws.KwtPlacement, sql.NullString{String: ws.ProjectID, Valid: ws.ProjectID != ""},
 	)
 	if err != nil {
 		return fmt.Errorf("insert workspace: %w", err)
@@ -6263,7 +6263,7 @@ const workspaceSummaryColumns = `
 	w.item_type, w.item_number, w.item_key, w.associated_pr_number,
 	w.git_head_ref, w.mr_head_repo, w.workspace_branch,
 	w.worktree_path, w.tmux_session, w.terminal_backend, w.status,
-	w.error_message, w.created_at, w.kata_metadata, w.external_worktree, COALESCE(w.project_id, ''), COALESCE(p.local_path, ''),
+	w.error_message, w.created_at, w.kata_metadata, w.external_worktree, w.kwt_placement, COALESCE(w.project_id, ''), COALESCE(p.local_path, ''),
 	r.id, r.platform_repo_id, r.bitbucket_repository_uuid, r.is_private,
 	CASE
 	    WHEN r.id IS NULL THEN 0
@@ -6370,7 +6370,7 @@ func scanWorkspaceSummary(
 		&s.ItemType, &s.ItemNumber, &s.ItemKey, &s.AssociatedPRNumber,
 		&s.GitHeadRef, &s.MRHeadRepo, &s.WorkspaceBranch,
 		&s.WorktreePath, &s.TmuxSession, &s.TerminalBackend, &s.Status,
-		&s.ErrorMessage, &s.CreatedAt, &kataMetadataJSON, &s.ExternalWorktree, &s.ProjectID, &s.ProjectPath,
+		&s.ErrorMessage, &s.CreatedAt, &kataMetadataJSON, &s.ExternalWorktree, &s.KwtPlacement, &s.ProjectID, &s.ProjectPath,
 		&repoID, keyID, keyUUID, &s.RepoPrivate,
 		&s.SourceItemVisible, &s.AssociatedPRVisible,
 		&s.SourceTitle, &s.SourceState, &s.SourceURL,
