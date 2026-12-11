@@ -434,7 +434,17 @@ func TestRegisterMovedProjectWorktreeKeepsSessions(t *testing.T) {
 			ctx := t.Context()
 			parent := t.TempDir()
 			source, destination := filepath.Join(parent, "source"), filepath.Join(parent, "destination")
+			if name == "moved checkout" {
+				gitfixture.Run(t, repo.Dir, "config", "--local", "annex.private", "true")
+				gitfixture.Run(t, repo.Dir, "annex", "init", "disposable test")
+			}
 			gitfixture.Run(t, repo.Dir, "worktree", "add", "-b", "topic", source)
+			if name == "moved checkout" {
+				gitfixture.Run(t, source, "annex", "info")
+				info, err := os.Lstat(filepath.Join(source, ".git"))
+				require.NoError(t, err)
+				require.NotZero(t, info.Mode() & os.ModeSymlink)
+			}
 			input := &registerWorktreeInput{ProjectID: project.ID}
 			input.Body.Branch, input.Body.Path = "topic", source
 			original, err := h.registerWorktree(ctx, input)
