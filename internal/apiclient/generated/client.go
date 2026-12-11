@@ -74396,14 +74396,17 @@ type RegisterProjectInputBody struct {
 
 type RegisterWorktreeInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema       *string `json:"$schema,omitempty"`
-	BaseDir      *string `json:"base_dir,omitempty"`
-	BaseRef      *string `json:"base_ref,omitempty"`
-	Branch       string  `json:"branch"`
-	CreateOnDisk *bool   `json:"create_on_disk,omitempty"`
-	Path         *string `json:"path,omitempty"`
-	SetupScript  *string `json:"setup_script,omitempty"`
-	WorktreeName *string `json:"worktree_name,omitempty"`
+	Schema  *string `json:"$schema,omitempty"`
+	BaseDir *string `json:"base_dir,omitempty"`
+	BaseRef *string `json:"base_ref,omitempty"`
+	Branch  string  `json:"branch"`
+
+	// ConfirmLegacyWorktreeID Confirm that this linked checkout owns an unmarked pre-upgrade worktree ID and its sessions.
+	ConfirmLegacyWorktreeID *string `json:"confirm_legacy_worktree_id,omitempty"`
+	CreateOnDisk            *bool   `json:"create_on_disk,omitempty"`
+	Path                    *string `json:"path,omitempty"`
+	SetupScript             *string `json:"setup_script,omitempty"`
+	WorktreeName            *string `json:"worktree_name,omitempty"`
 }
 
 type RelayActivity struct {

@@ -93,7 +93,8 @@ type registerWorktreeInput struct {
 		// create_on_disk it is optional: when empty the destination
 		// derives from base_dir (default "<project>-worktrees") plus
 		// the slash-slugged branch.
-		Path string `json:"path,omitempty"`
+		Path            string `json:"path,omitempty"`
+		ConfirmLegacyID string `json:"confirm_legacy_worktree_id,omitempty" doc:"Confirm that this linked checkout owns an unmarked pre-upgrade worktree ID and its sessions."`
 		// CreateOnDisk asks kenn-forge to perform the git work (branch
 		// attach/create plus git worktree add) before registering.
 		// Without it the route only records a row for a worktree the
@@ -679,6 +680,9 @@ func (s *Handler) registerWorktree(
 	}
 
 	if input.Body.CreateOnDisk {
+		if input.Body.ConfirmLegacyID != "" {
+			return nil, httpapi.Validation("body.confirm_legacy_worktree_id", "confirmation requires an existing checkout")
+		}
 		return s.createWorktreeOnDisk(ctx, input, branch, path)
 	}
 
@@ -691,7 +695,7 @@ func (s *Handler) registerWorktree(
 		ProjectID: input.ProjectID,
 		Branch:    branch,
 		Path:      abs,
-	})
+	}, input.Body.ConfirmLegacyID)
 	if err != nil {
 		switch {
 		case errors.Is(err, db.ErrProjectNotFound):
@@ -783,11 +787,11 @@ func (s *Handler) registerMaterializedWorktree(
 	project *db.Project,
 	created worktree.CreateResult,
 ) (*registerWorktreeOutput, error) {
-	row, err := s.db.CreateProjectWorktree(ctx, db.CreateProjectWorktreeInput{
+	row, err := s.registerWorktreeAtPath(ctx, db.CreateProjectWorktreeInput{
 		ProjectID: project.ID,
 		Branch:    created.Branch,
 		Path:      created.Path,
-	})
+	}, "")
 	if err != nil {
 		err = rollbackProjectCreation(ctx, created, err, managedworktree.RollbackUnchanged)
 		if errors.Is(err, db.ErrWorktreePathTaken) {
@@ -1083,6 +1087,9 @@ func (s *Handler) removeProjectWorktreeOnDisk(ctx context.Context, project *db.P
 	req := worktree.RemovalRequest{
 		Path: row.Path, Force: input.Body.Force, DeleteObservedBranch: input.Body.RemoveBranch,
 		ForceObservedBranch: true, Conditions: &worktree.RemovalConditions{Branch: row.Branch},
+	}
+	if row.Registration == "marked" {
+		req.Identity, req.Authority = projectWorktreeIdentity(row.ID), worktree.MatchingIdentity
 	}
 	if detached {
 		req.Conditions.Branch, req.DeleteObservedBranch = "", false
@@ -1973,7 +1980,8 @@ func (s *Handler) readyRuntimeProjectWorktree(
 	if s.runtime == nil {
 		return nil, httpapi.ServiceUnavailable("project worktree runtime not configured")
 	}
-	if _, err := s.db.GetProjectByID(ctx, projectID); err != nil {
+	project, err := s.db.GetProjectByID(ctx, projectID)
+	if err != nil {
 		if errors.Is(err, db.ErrProjectNotFound) {
 			return nil, httpapi.NotFound(httpapi.CodeProjectNotFound, "project not found", nil)
 		}
@@ -2002,6 +2010,38 @@ func (s *Handler) readyRuntimeProjectWorktree(
 		return nil, httpapi.BadRequest(
 			httpapi.CodeBadRequest, "worktree path is not a directory: "+worktree.Path, nil,
 		)
+	}
+	if (worktree.Registration == "discovered" || worktree.Registration == "legacy") && project.LocalPath != worktree.Path {
+		registered, err := s.registerWorktreeAtPath(ctx, db.CreateProjectWorktreeInput{
+			ProjectID: project.ID, Branch: worktree.Branch, Path: worktree.Path,
+		}, "")
+		if errors.Is(err, db.ErrWorktreePathTaken) && worktree.Registration == "legacy" {
+			return nil, httpapi.Conflict(httpapi.CodeConflict, "confirm the pre-upgrade checkout with confirm_legacy_worktree_id before opening its sessions", nil)
+		}
+		if errors.Is(err, db.ErrWorktreePathTaken) || (err == nil && registered.ID != worktree.ID) {
+			return nil, httpapi.Conflict(httpapi.CodeConflict, "the registered checkout has changed", nil)
+		}
+		if err != nil {
+			return nil, httpapi.Internal("register discovered checkout: " + err.Error())
+		}
+		worktree = registered
+	}
+	if worktree.Registration == "marked" {
+		if s.repositoryWorktrees == nil {
+			return nil, httpapi.ServiceUnavailable("worktree identity check unavailable")
+		}
+		repo, err := s.openProjectWorktrees(ctx, project.LocalPath)
+		if err != nil {
+			return nil, httpapi.Internal("open project for identity check: " + err.Error())
+		}
+		marker := projectWorktreeIdentity(worktree.ID)
+		registration, err := repo.ObserveRegistration(ctx, worktree.Path, marker.FileName)
+		if err != nil {
+			return nil, httpapi.Internal("check worktree identity: " + err.Error())
+		}
+		if !registration.Live || registration.Identity != marker.Value {
+			return nil, httpapi.Conflict(httpapi.CodeConflict, "the registered checkout has changed", nil)
+		}
 	}
 	return worktree, nil
 }

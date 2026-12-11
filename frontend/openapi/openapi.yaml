@@ -8702,6 +8702,9 @@ components:
           type: string
         branch:
           type: string
+        confirm_legacy_worktree_id:
+          description: Confirm that this linked checkout owns an unmarked pre-upgrade worktree ID and its sessions.
+          type: string
         create_on_disk:
           type: boolean
         path:

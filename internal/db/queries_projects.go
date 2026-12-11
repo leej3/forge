@@ -53,6 +53,7 @@ type ProjectWorktree struct {
 	Path               string
 	IsStale            bool
 	IsHidden           bool
+	Registration       string
 	SessionBackend     string
 	LinkedIssueNumbers []int
 	CreatedAt          time.Time
@@ -240,9 +241,10 @@ func (d *DB) DeleteProjectWorktree(ctx context.Context, projectID, worktreeID st
 // CreateProjectWorktreeInput collects fields for registering a worktree the
 // caller has already created on disk.
 type CreateProjectWorktreeInput struct {
-	ProjectID string
-	Branch    string
-	Path      string
+	VerifiedID string // Existing marked row whose Git identity the caller verified.
+	ProjectID  string
+	Branch     string
+	Path       string
 }
 
 // CreateProjectWorktree persists a worktree record. The caller must have
@@ -278,7 +280,7 @@ func (d *DB) CreateProjectWorktree(ctx context.Context, in CreateProjectWorktree
 	)
 	if err != nil {
 		if isUniqueConstraintErr(err, "forge_project_worktrees.path") {
-			return d.adoptProjectWorktreeByPath(ctx, projectID, branch, path)
+			return d.adoptProjectWorktreeByPath(ctx, projectID, branch, path, in.VerifiedID)
 		}
 		return nil, fmt.Errorf("insert project worktree: %w", err)
 	}
@@ -292,7 +294,7 @@ func (d *DB) CreateProjectWorktree(ctx context.Context, in CreateProjectWorktree
 // refreshed and its stale flag cleared. A path owned by a different project is a
 // genuine conflict.
 func (d *DB) adoptProjectWorktreeByPath(
-	ctx context.Context, projectID, branch, path string,
+	ctx context.Context, projectID, branch, path, verifiedID string,
 ) (*ProjectWorktree, error) {
 	var id, owner string
 	if err := d.roQueryRowContext(ctx,
@@ -304,13 +306,20 @@ func (d *DB) adoptProjectWorktreeByPath(
 	if owner != projectID {
 		return nil, ErrWorktreePathTaken
 	}
-	if _, err := d.execContext(ctx,
+	res, err := d.execContext(ctx,
 		`UPDATE forge_project_worktrees
-		 SET branch = ?, is_stale = 0, updated_at = (datetime('now'))
-		 WHERE id = ?`,
-		branch, id,
-	); err != nil {
+         SET branch = ?, is_stale = 0, updated_at = (datetime('now'))
+         WHERE id = ? AND path = ? AND (registration NOT IN ('marked','legacy') OR id = ?)`,
+		branch, id, path, verifiedID)
+	if err != nil {
 		return nil, fmt.Errorf("adopt worktree at %s: %w", path, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if n != 1 {
+		return nil, ErrWorktreePathTaken
 	}
 	return d.GetProjectWorktreeByID(ctx, id)
 }
@@ -318,7 +327,7 @@ func (d *DB) adoptProjectWorktreeByPath(
 // GetProjectWorktreeByID returns one worktree by id.
 func (d *DB) GetProjectWorktreeByID(ctx context.Context, id string) (*ProjectWorktree, error) {
 	row := d.roQueryRowContext(ctx,
-		`SELECT id, project_id, branch, path, is_stale, is_hidden, session_backend, linked_issue_numbers, created_at, updated_at
+		`SELECT id, project_id, branch, path, is_stale, is_hidden, session_backend, linked_issue_numbers, registration, created_at, updated_at
 		 FROM forge_project_worktrees WHERE id = ?`,
 		id,
 	)
@@ -330,7 +339,7 @@ func (d *DB) GetProjectWorktreeByID(ctx context.Context, id string) (*ProjectWor
 // stale-removal route resolves a worktree from its fleet scoped key this way.
 func (d *DB) GetProjectWorktreeByPath(ctx context.Context, path string) (*ProjectWorktree, error) {
 	row := d.roQueryRowContext(ctx,
-		`SELECT id, project_id, branch, path, is_stale, is_hidden, session_backend, linked_issue_numbers, created_at, updated_at
+		`SELECT id, project_id, branch, path, is_stale, is_hidden, session_backend, linked_issue_numbers, registration, created_at, updated_at
 		 FROM forge_project_worktrees WHERE path = ?`,
 		path,
 	)
@@ -344,7 +353,7 @@ func (d *DB) ListProjectWorktrees(ctx context.Context, projectID string) ([]Proj
 		return nil, err
 	}
 	rows, err := d.roQueryContext(ctx,
-		`SELECT id, project_id, branch, path, is_stale, is_hidden, session_backend, linked_issue_numbers, created_at, updated_at
+		`SELECT id, project_id, branch, path, is_stale, is_hidden, session_backend, linked_issue_numbers, registration, created_at, updated_at
 		 FROM forge_project_worktrees
 		 WHERE project_id = ?
 		 ORDER BY created_at, id`,
@@ -505,8 +514,8 @@ func (d *DB) ReconcileProjectInventory(
 			}
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO forge_project_worktrees
-				    (id, project_id, branch, path, is_stale, updated_at)
-				VALUES (?, ?, ?, ?, 0, ?)
+				    (id, project_id, branch, path, is_stale, updated_at, registration)
+				VALUES (?, ?, ?, ?, 0, ?, 'discovered')
 				ON CONFLICT(path) DO UPDATE SET
 				    branch     = excluded.branch,
 				    is_stale   = 0,
@@ -799,7 +808,7 @@ func scanProjectWorktreeFields(
 	)
 	if err := scanner.Scan(
 		&w.ID, &w.ProjectID, &w.Branch, &w.Path,
-		&isStale, &isHidden, &w.SessionBackend, &linkedIssues,
+		&isStale, &isHidden, &w.SessionBackend, &linkedIssues, &w.Registration,
 		&w.CreatedAt, &w.UpdatedAt,
 	); err != nil {
 		return nil, err
@@ -934,24 +943,60 @@ func isUniqueConstraintErr(err error, suffix string) bool {
 
 // UpdateProjectWorktreePath relocates the registered worktree without changing
 // its ID. The caller must verify that the Git registration moved to path.
-func (d *DB) UpdateProjectWorktreePath(ctx context.Context, previous ProjectWorktree, path string) (*ProjectWorktree, error) {
-	result, err := d.execContext(ctx, `
-		UPDATE forge_project_worktrees
-		SET path = ?, is_stale = 0, updated_at = (datetime('now'))
-		WHERE id = ? AND project_id = ? AND path = ? AND branch = ?`,
-		path, previous.ID, previous.ProjectID, previous.Path, previous.Branch)
-	if isUniqueConstraintErr(err, "forge_project_worktrees.path") {
-		return nil, ErrWorktreePathTaken
-	}
-	if err != nil {
-		return nil, fmt.Errorf("update project worktree path: %w", err)
-	}
-	n, err := result.RowsAffected()
+func (d *DB) UpdateProjectWorktreePath(ctx context.Context, previous ProjectWorktree, path, branch string) (*ProjectWorktree, error) {
+	err := d.Tx(ctx, func(tx *sql.Tx) error {
+		// Only discovery can create this kind of placeholder. Keep a conflicting
+		// destination if anyone has given it settings, issues or a session.
+		_, err := tx.ExecContext(ctx, `
+            DELETE FROM forge_project_worktrees
+            WHERE path = ? AND project_id = ? AND registration = 'discovered'
+              AND is_hidden = 0 AND session_backend = '' AND linked_issue_numbers = '[]'
+              AND NOT EXISTS (SELECT 1 FROM forge_project_worktree_runtime_sessions s
+                              WHERE s.worktree_id = forge_project_worktrees.id)`, path, previous.ProjectID)
+		if err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, `
+            UPDATE forge_project_worktrees
+            SET path = ?, branch = ?, is_stale = 0, registration = 'marked', updated_at = (datetime('now'))
+            WHERE id = ? AND project_id = ? AND path = ? AND branch = ?`,
+			path, branch, previous.ID, previous.ProjectID, previous.Path, previous.Branch)
+		if isUniqueConstraintErr(err, "forge_project_worktrees.path") {
+			return ErrWorktreePathTaken
+		}
+		if err != nil {
+			return fmt.Errorf("update project worktree path: %w", err)
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrWorktreePathTaken
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if n == 0 {
-		return nil, ErrWorktreePathTaken
-	}
 	return d.GetProjectWorktreeByID(ctx, previous.ID)
+}
+
+// MarkProjectWorktree records that callers must verify the Git admin marker on
+// future uses of this path. It is set only after the marker exists on disk.
+func (d *DB) MarkProjectWorktree(ctx context.Context, row *ProjectWorktree) error {
+	result, err := d.execContext(ctx, `UPDATE forge_project_worktrees SET registration = 'marked'
+        WHERE id = ? AND project_id = ? AND path = ?`, row.ID, row.ProjectID, row.Path)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrWorktreePathTaken
+	}
+	row.Registration = "marked"
+	return nil
 }

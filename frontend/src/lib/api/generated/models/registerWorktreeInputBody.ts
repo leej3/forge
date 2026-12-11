@@ -8,6 +8,8 @@ export interface RegisterWorktreeInputBody {
   base_dir?: string;
   base_ref?: string;
   branch: string;
+  /** Confirm that this linked checkout owns an unmarked pre-upgrade worktree ID and its sessions. */
+  confirm_legacy_worktree_id?: string;
   create_on_disk?: boolean;
   path?: string;
   setup_script?: string;

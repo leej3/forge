@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 	"go.kenn.io/forge/internal/workspace"
+	"go.kenn.io/forge/internal/workspace/localruntime"
 	gitcmd "go.kenn.io/kit/git/cmd"
 	"go.kenn.io/kwt/worktree"
 )
@@ -426,7 +427,7 @@ func TestProjectRemovalTreatsDetachedNamedBranchAsBranch(t *testing.T) {
 
 func TestRegisterMovedProjectWorktreeKeepsSessions(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"moved checkout", "recreated checkout", "reused source path"} {
+	for _, name := range []string{"moved checkout", "discovered destination", "occupied source", "recreated checkout", "reused source path"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			h, project, repo := projectLifecycleFixture(t, "")
@@ -443,8 +444,17 @@ func TestRegisterMovedProjectWorktreeKeepsSessions(t *testing.T) {
 			}))
 
 			switch name {
-			case "moved checkout":
+			case "moved checkout", "discovered destination", "occupied source":
 				gitfixture.Run(t, repo.Dir, "worktree", "move", source, destination)
+				if name == "occupied source" {
+					gitfixture.Run(t, repo.Dir, "worktree", "add", "-b", "other", source)
+				}
+				if name == "discovered destination" {
+					err := h.db.ReconcileProjectInventory(ctx, project.ID, db.ProjectInventory{
+						Worktrees: []db.DiscoveredWorktree{{Branch: "topic", Path: destination}},
+					}, time.Now())
+					require.NoError(t, err)
+				}
 			case "recreated checkout":
 				gitfixture.Run(t, repo.Dir, "worktree", "remove", source)
 				gitfixture.Run(t, repo.Dir, "worktree", "add", destination, "topic")
@@ -452,13 +462,25 @@ func TestRegisterMovedProjectWorktreeKeepsSessions(t *testing.T) {
 				gitfixture.Run(t, repo.Dir, "worktree", "remove", source)
 				gitfixture.Run(t, repo.Dir, "worktree", "add", source, "topic")
 				_, err := h.registerWorktree(ctx, input)
-				require.NoError(t, err)
+				problem, ok := errors.AsType[*httpapi.ProblemError](err)
+				require.True(t, ok)
+				require.Equal(t, http.StatusConflict, problem.Status)
+				h.runtime = localruntime.NewManager(localruntime.Options{})
+				_, err = h.readyRuntimeProjectWorktree(ctx, project.ID, original.Body.ID)
+				problem, ok = errors.AsType[*httpapi.ProblemError](err)
+				require.True(t, ok)
+				require.Equal(t, http.StatusConflict, problem.Status)
+				request := &removeWorktreeInput{ProjectID: project.ID, WorktreeID: original.Body.ID}
+				request.Body.RemoveFromDisk = true
+				_, err = h.removeProjectWorktree(ctx, request)
+				require.Error(t, err)
+				require.DirExists(t, source)
 				gitfixture.Run(t, repo.Dir, "worktree", "move", source, destination)
 			}
 			input.Body.Path = destination
 			registered, err := h.registerWorktree(ctx, input)
 			require.NoError(t, err)
-			if name != "moved checkout" {
+			if name == "recreated checkout" || name == "reused source path" {
 				require.NotEqual(t, original.Body.ID, registered.Body.ID)
 				sessions, err := h.db.ListProjectWorktreeTmuxSessions(ctx, registered.Body.ID)
 				require.NoError(t, err)
