@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
 	gitcmd "go.kenn.io/kit/git/cmd"
+	"go.kenn.io/kwt/worktree"
 )
 
 type createWorkspaceInput struct {
@@ -3497,6 +3498,14 @@ func (s *Handler) DeleteWorkspace(
 	if err != nil {
 		if admitted {
 			s.persistWorkspaceDeletionFailure(ctx, input.ID, err.Error())
+		}
+		if condition, ok := errors.AsType[*worktree.ConditionError](err); ok {
+			switch condition.Reason {
+			case worktree.ReasonInitializedSubmodule:
+				return nil, httpapi.Conflict(httpapi.CodeWorktreeDirty, "workspace contains a checked-out submodule or its local history", nil)
+			case worktree.ReasonDirty:
+				return nil, httpapi.Conflict(httpapi.CodeWorktreeDirty, "workspace contains unsaved or ignored files", nil)
+			}
 		}
 		if _, ok := errors.AsType[*workspaceDirtyDeletionError](err); ok {
 			current, getErr := s.db.GetWorkspace(ctx, input.ID)
