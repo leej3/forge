@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/federation"
@@ -48,15 +49,7 @@ func (s *Server) handleLoginTicketBootstrap(
 		http.Error(w, "browser session unavailable", http.StatusInternalServerError)
 		return true
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     authapi.BrowserSessionCookieName,
-		Value:    session,
-		Path:     "/",
-		Expires:  sessionGrant.ExpiresAt,
-		HttpOnly: true,
-		Secure:   s.authapi.RequestArrivedOverHTTPS(r),
-		SameSite: http.SameSiteLaxMode,
-	})
+	setBrowserSessionCookie(w, session, sessionGrant.ExpiresAt, s.authapi.RequestArrivedOverHTTPS(r))
 	query.Del(authapi.LoginTicketParam)
 	// Collapse leading slashes so the relative Location can never become a
 	// scheme-relative redirect to another origin.
@@ -66,6 +59,18 @@ func (s *Server) handleLoginTicketBootstrap(
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
 	return true
+}
+
+func setBrowserSessionCookie(w http.ResponseWriter, session string, expires time.Time, secure bool) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     authapi.BrowserSessionCookieName,
+		Value:    session,
+		Path:     "/",
+		Expires:  expires,
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
+	})
 }
 
 // browserLoginPeerActive reports whether the fleet peer that issued a login
@@ -83,8 +88,21 @@ func (s *Server) hasValidBrowserSession(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
+	if s.passwordSessions != nil {
+		if _, ok := s.passwordSessions.Lookup(cookie.Value); ok {
+			return true
+		}
+	}
 	grant, ok := s.browserSessions.Lookup(cookie.Value)
 	return ok && s.browserLoginPeerActive(grant.NodeID)
+}
+
+func (s *Server) hasDaemonCredential(r *http.Request) bool {
+	if authapi.HasValidBearer(r, s.daemonRequests.Token) {
+		return true
+	}
+	cookie, err := r.Cookie(authapi.AuthCookieName)
+	return err == nil && authapi.TokenEqual(cookie.Value, s.daemonRequests.Token)
 }
 
 // authorizeAPIRequest reports whether the request carries a valid
@@ -103,13 +121,8 @@ func (s *Server) authorizeAPIRequest(
 	if s.authapi.IsPreEnrollmentRequest(r) {
 		return true
 	}
-	if authapi.HasValidBearer(r, s.daemonRequests.Token) {
+	if s.hasDaemonCredential(r) {
 		return true
-	}
-	if cookie, err := r.Cookie(authapi.AuthCookieName); err == nil {
-		if authapi.TokenEqual(cookie.Value, s.daemonRequests.Token) {
-			return true
-		}
 	}
 	// Federation requests sent through Tailscale Serve also carry its user
 	// identity header. Authenticate the narrower bearer first so handlers retain

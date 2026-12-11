@@ -258,6 +258,7 @@ type Server struct {
 	// peer-issued browser logins; both are in memory only.
 	browserLoginTickets *browserlogin.Store
 	browserSessions     *browserlogin.Store
+	passwordSessions    *browserlogin.Store
 
 	// bg tracks short-lived goroutines that HTTP handlers spawn
 	// outside of the Syncer's own wait group (e.g. mergePR's
@@ -1269,7 +1270,7 @@ func newServer(
 
 	s.registerMCPRoute(humago.NewAdapter(mux, ""))
 	if frontend != nil && !options.ExecutionWorker {
-		mux.Handle("/", compression.NewSPAAssetHandler(frontend, basePath, s.bootstrapScript))
+		mux.Handle("/", compression.NewSPAAssetHandler(frontend, basePath, s.bootstrapScript, s.hubBrowserSignIn(cfg)))
 	}
 
 	// When serving under a base path, use an outer mux with

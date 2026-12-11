@@ -18,6 +18,7 @@ func NewSPAAssetHandler(
 	frontend fs.FS,
 	basePath string,
 	bootstrapScript func() string,
+	beforeIndex func(http.ResponseWriter, *http.Request) bool,
 ) http.Handler {
 	indexBytes, err := fs.ReadFile(frontend, "index.html")
 	if err != nil {
@@ -31,6 +32,9 @@ func NewSPAAssetHandler(
 	}
 
 	serveIndex := func(w http.ResponseWriter, r *http.Request) {
+		if beforeIndex != nil && beforeIndex(w, r) {
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.NotFound(w, r)
 			return

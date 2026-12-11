@@ -66,7 +66,7 @@ func TestSPAHandlerRejectsNonReadMethods(t *testing.T) {
 	frontend := fstest.MapFS{
 		"index.html": &fstest.MapFile{Data: []byte("<!doctype html><html></html>")},
 	}
-	handler := compression.NewSPAAssetHandler(fs.FS(frontend), "/", nil)
+	handler := compression.NewSPAAssetHandler(fs.FS(frontend), "/", nil, nil)
 
 	cases := []struct {
 		method string
@@ -103,7 +103,7 @@ func TestSPAAssetsCompressFullResponsesAndPreserveRanges(t *testing.T) {
 		"index.html":      &fstest.MapFile{Data: []byte("<!doctype html><html></html>")},
 		"assets/index.js": &fstest.MapFile{Data: asset},
 	}
-	handler := compression.NewSPAAssetHandler(fs.FS(frontend), "/", nil)
+	handler := compression.NewSPAAssetHandler(fs.FS(frontend), "/", nil, nil)
 
 	compressedRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/assets/index.js", nil)
 	compressedRequest.Header.Set("Accept-Encoding", "br")
