@@ -6,25 +6,10 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	gh "github.com/google/go-github/v93/github"
 )
-
-// GitHub rejects the entire timeline query when a classic token cannot read
-// Organization.login. Retry the same page without that field so other
-// timeline events, including user assignments, can still be synchronized.
-func timelineQueryWithoutOrganizationLogin(query string, errors []graphQLError) string {
-	for _, err := range errors {
-		if err.Type != "INSUFFICIENT_SCOPES" ||
-			!strings.Contains(err.Message, "'login'") ||
-			!strings.Contains(err.Message, "'read:org'") {
-			return query
-		}
-	}
-	return strings.ReplaceAll(query, "... on Organization { login }", "")
-}
 
 func (c *Client) ListPullRequestTimelineEvents(
 	ctx context.Context, owner, repo string, number int,
@@ -91,10 +76,9 @@ func (c *Client) ListPullRequestTimelineEvents(
 
 	var events []PullRequestTimelineEvent
 	var cursor *string
-	query := pullRequestTimelineEventsQuery
 	for {
 		payload, err := json.Marshal(graphQLRequest{
-			Query: query,
+			Query: pullRequestTimelineEventsQuery,
 			Variables: map[string]any{
 				"owner":  owner,
 				"repo":   repo,
@@ -152,10 +136,6 @@ func (c *Client) ListPullRequestTimelineEvents(
 		_ = resp.Body.Close()
 
 		if len(decoded.Errors) > 0 {
-			if reduced := timelineQueryWithoutOrganizationLogin(query, decoded.Errors); reduced != query {
-				query = reduced
-				continue
-			}
 			return nil, fmt.Errorf(
 				"list pull request timeline events for %s/%s#%d: graphql errors: %s",
 				owner, repo, number, joinGraphQLErrorMessages(decoded.Errors),
@@ -305,10 +285,9 @@ func (c *Client) ListIssueTimelineEvents(
 
 	var events []PullRequestTimelineEvent
 	var cursor *string
-	query := issueTimelineEventsQuery
 	for {
 		payload, err := json.Marshal(graphQLRequest{
-			Query: query,
+			Query: issueTimelineEventsQuery,
 			Variables: map[string]any{
 				"owner":  owner,
 				"repo":   repo,
@@ -366,10 +345,6 @@ func (c *Client) ListIssueTimelineEvents(
 		_ = resp.Body.Close()
 
 		if len(decoded.Errors) > 0 {
-			if reduced := timelineQueryWithoutOrganizationLogin(query, decoded.Errors); reduced != query {
-				query = reduced
-				continue
-			}
 			return nil, fmt.Errorf(
 				"list issue timeline events for %s/%s#%d: graphql errors: %s",
 				owner, repo, number, joinGraphQLErrorMessages(decoded.Errors),
