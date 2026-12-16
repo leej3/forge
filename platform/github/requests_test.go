@@ -1977,3 +1977,45 @@ func TestCreateIssueCommentReaction(t *testing.T) {
 		})
 	}
 }
+
+func TestTimelineRetriesWithoutOrganizationLogin(t *testing.T) {
+	for _, shape := range []struct {
+		resource string
+		list     func(*Client, context.Context, string, string, int) ([]PullRequestTimelineEvent, error)
+	}{
+		{"pullRequest", (*Client).ListPullRequestTimelineEvents},
+		{"issue", (*Client).ListIssueTimelineEvents},
+	} {
+		t.Run(shape.resource, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request graphQLRequest
+				if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&request)) {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if calls.Add(1) == 1 {
+					assert.Contains(t, request.Query, "... on Organization { login }")
+					_, _ = io.WriteString(w, `{"errors":[{"type":"INSUFFICIENT_SCOPES","message":"The 'login' field requires one of the following scopes: ['read:org']"}]}`)
+					return
+				}
+				assert.NotContains(t, request.Query, "... on Organization { login }")
+				assert.Contains(t, request.Query, "... on User { login }")
+				assert.Nil(t, request.Variables["cursor"])
+				_, _ = fmt.Fprintf(w, `{"data":{"repository":{"%s":{"timelineItems":{"nodes":[{"__typename":"AssignedEvent","id":"assignment","assignee":{"__typename":"User","login":"alice"}}],"pageInfo":{"hasNextPage":false}}}}}}`, shape.resource)
+			}))
+			defer srv.Close()
+			c := &Client{
+				now: time.Now, graphQLContext: func(ctx context.Context) context.Context { return ctx },
+				httpClient:      srv.Client(),
+				graphQLEndpoint: srv.URL,
+			}
+			events, err := shape.list(c, t.Context(), "owner", "repo", 42)
+			require.NoError(t, err)
+			require.Len(t, events, 1)
+			require.Equal(t, "assignment", events[0].NodeID)
+			require.EqualValues(t, 2, calls.Load())
+		})
+	}
+}
