@@ -302,8 +302,11 @@ type graphQLRequest struct {
 }
 
 type graphQLError struct {
-	Message string `json:"message"`
-	Type    string `json:"type"`
+	Message   string `json:"message"`
+	Type      string `json:"type"`
+	Locations []struct {
+		Line int `json:"line"`
+	} `json:"locations"`
 }
 
 type graphQLReviewThreadComment struct {
